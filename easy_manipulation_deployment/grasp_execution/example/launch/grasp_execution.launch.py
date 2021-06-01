@@ -18,6 +18,7 @@ import tempfile
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch_ros.actions import Node
+from launch.actions import ExecuteProcess
 
 import xacro
 import yaml
@@ -26,13 +27,13 @@ scene_pkg = 'ur5_2f_test'
 robot_base_link = 'base_link'
 
 
-def to_urdf(xacro_path, urdf_path=None):
+def to_urdf(xacro_path, urdf_path=None, mappings=None):
     # If no URDF path is given, use a temporary file
     if urdf_path is None:
         urdf_path = tempfile.mktemp(prefix='%s_' % os.path.basename(xacro_path))
 
     # open and process file
-    doc = xacro.process_file(xacro_path)
+    doc = xacro.process_file(xacro_path, mappings=mappings)
     # open the output file
     print(urdf_path)
     out = xacro.open_output(urdf_path)
@@ -41,11 +42,11 @@ def to_urdf(xacro_path, urdf_path=None):
     return urdf_path  # Return path to the urdf file
 
 
-def load_file(package_name, file_path):
+def load_file(package_name, file_path, mappings=None):
     package_path = get_package_share_directory(package_name)  # get package filepath
     absolute_file_path = os.path.join(package_path, file_path)
     temp_urdf_filepath = absolute_file_path.replace('.xacro', '')
-    absolute_file_path = to_urdf(absolute_file_path, temp_urdf_filepath)
+    absolute_file_path = to_urdf(absolute_file_path, temp_urdf_filepath, mappings)
 
     try:
         with open(absolute_file_path, 'r') as file:
@@ -70,8 +71,15 @@ def generate_launch_description():
     grasp_execution_yaml_file_name = (get_package_share_directory('grasp_execution') +
                                       '/config/grasp_execution.yaml')
 
+    # Initial position mapping
+    initial_position_path = (get_package_share_directory('grasp_execution') +
+                             '/config/start_positions.yaml')
+    initial_position_mappings = {
+        'initial_positions_file': initial_position_path}
+
     # Component yaml files are grouped in separate namespaces
-    robot_description_config = load_file(scene_pkg, 'urdf/scene.urdf.xacro')
+    robot_description_config = load_file(scene_pkg, 'urdf/scene.urdf.xacro',
+                                         initial_position_mappings)
     robot_description = {'robot_description': robot_description_config}
 
     robot_description_semantic_config = load_file(scene_pkg, 'urdf/arm_hand.srdf.xacro')
@@ -98,10 +106,11 @@ def generate_launch_description():
                             'trajectory_execution.allowed_goal_duration_margin': 0.5,
                             'trajectory_execution.allowed_start_tolerance': 0.01}
 
-    controllers_yaml = load_yaml('grasp_execution', 'config/fake_controllers.yaml')
-    fake_controller = {
-        'moveit_fake_controller_manager': controllers_yaml,
-        'moveit_controller_manager': 'moveit_fake_controller_manager/MoveItFakeControllerManager'
+    controllers_yaml = load_yaml('grasp_execution', 'config/controllers.yaml')
+    moveit_controller = {
+        'moveit_simple_controller_manager': controllers_yaml,
+        'moveit_controller_manager':
+            'moveit_simple_controller_manager/MoveItSimpleControllerManager'
         }
 
     # MoveItCpp demo executable
@@ -118,7 +127,7 @@ def generate_launch_description():
                     kinematics_yaml,
                     ompl_planning_pipeline_config,
                     trajectory_execution,
-                    fake_controller]
+                    moveit_controller]
         )
 
     # RViz
@@ -143,22 +152,38 @@ def generate_launch_description():
         parameters=[robot_description]
         )
 
-    # Joint state publisher
-    joint_state_publisher = Node(
-        package='joint_state_publisher',
-        executable='joint_state_publisher',
-        name='joint_state_publisher',
-        arguments=[os.path.join(get_package_share_directory(scene_pkg),
-                   'urdf/scene.urdf')],
-        output='log',
-        parameters=[{'source_list': ['/fake_controller_joint_states']},
-                    {'zeros': load_yaml('grasp_execution', 'config/start_positions.yaml')}
-                    ]
-        )
+    # ros2_control using FakeSystem as hardware
+    ros2_controllers_path = os.path.join(
+        get_package_share_directory("ur5_moveit_config"),
+        "config",
+        "ur5_ros_controllers.yaml",
+    )
+    ros2_control_node = Node(
+        package="controller_manager",
+        executable="ros2_control_node",
+        parameters=[robot_description, ros2_controllers_path],
+        output={
+            "stdout": "screen",
+            "stderr": "screen",
+        },
+    )
+
+    # Load controllers
+    load_controllers = []
+    for controller in ["ur5_arm_controller", "joint_state_controller"]:
+        load_controllers += [
+            ExecuteProcess(
+                cmd=["ros2 run controller_manager spawner.py {}".format(controller)],
+                shell=True,
+                output="screen",
+            )
+        ]
 
     return LaunchDescription([
         robot_state_publisher,
         rviz_node,
-        joint_state_publisher,
-        grasp_execution_demo_node
-        ])
+        grasp_execution_demo_node,
+        ros2_control_node,
+        ]
+        + load_controllers
+    )
