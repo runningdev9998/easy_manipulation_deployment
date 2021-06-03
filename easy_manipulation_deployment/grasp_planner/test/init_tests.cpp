@@ -17,10 +17,11 @@
 #include "multifinger_test.cpp"
 #include "suction_gripper_test.cpp"
 #include "math_functions_test.cpp"
-// #include "ee_config_test.cpp"
-// #include "msg_test.cpp"
-// #include "grasp_test.cpp"
-// #include "perception_function_test.cpp"
+#include "pcl_functions_test.cpp"
+#include "fcl_functions_test.cpp"
+#include "grasp_object_test.cpp"
+#include "grasp_scene_test.cpp"
+
 int
 main(int argc, char ** argv)
 {

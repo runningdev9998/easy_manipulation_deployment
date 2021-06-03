@@ -40,8 +40,7 @@ class PCLFunctionsTest : public ::testing::Test
 public:
   pcl::PointCloud<pcl::PointXYZRGB>::Ptr rectangle_cloud;
   PCLFunctionsTest();
-  void GenerateCloud();
-  void AddNoise();
+  void GenerateCloud(float length, float breadth, float height);
   void SetUp(void)
   {
     std::cout << "Setup" << std::endl;
